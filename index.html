@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>F1 Racer</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header>
+      <h1>F1 Racer</h1>
+      <p>Use as setas ou WASD para pilotar. Complete voltas no circuito de corrida.</p>
+    </header>
+
+    <main>
+      <canvas id="gameCanvas" width="900" height="600"></canvas>
+      <div class="hud">
+        <div>Velocidade: <span id="speed">0</span> km/h</div>
+        <div>Volta: <span id="lap">0</span> / 3</div>
+        <div>Tempo: <span id="timer">00:00.00</span></div>
+        <div>Melhor volta: <span id="bestLap">--:--.--</span></div>
+      </div>
+      <button id="soundToggle" class="control-button" type="button">Som Ligado (M)</button>
+    </main>
+
+    <footer>
+      <p>Use setas ou WASD para pilotar. Pressione R para reiniciar e M para ligar/desligar o som.</p>
+    </footer>
+  </div>
+
+  <script src="script.js"></script>
+</body>
+</html>
