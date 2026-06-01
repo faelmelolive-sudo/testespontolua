@@ -31,28 +31,38 @@ const keys = {
 const track = {
   centerX: canvas.width / 2,
   centerY: canvas.height / 2,
-  outerRx: 360,
-  outerRy: 220,
-  innerRx: 180,
-  innerRy: 100,
-  startLineY: canvas.height / 2 - 220,
-  startLineWidth: 120,
+  width: 68,
+  horizon: 120,
+  points: [
+    { x: 250, y: canvas.height },
+    { x: 650, y: canvas.height },
+    { x: 500, y: 120 },
+    { x: 400, y: 120 },
+  ],
+  startLine: {
+    a: { x: 340, y: 80 },
+    b: { x: 460, y: 80 },
+  },
 };
 
 const car = {
-  x: canvas.width / 2,
-  y: track.startLineY + 60,
+  x: (track.startLine.a.x + track.startLine.b.x) / 2,
+  y: track.startLine.a.y + 60,
   angle: -Math.PI / 2,
   speed: 0,
-  width: 24,
-  height: 44,
+  width: 26,
+  height: 46,
   maxSpeed: 10,
-  acceleration: 0.18,
-  brakePower: 0.24,
-  friction: 0.96,
+  acceleration: 0.2,
+  brakePower: 0.28,
+  friction: 0.95,
   turnRate: 0.04,
   previousY: null,
+  previousOnLine: false,
 };
+
+const soundButton = document.getElementById('soundToggle');
+let audioEnabled = true;
 
 function resetGame() {
   state.laps = 0;
@@ -60,11 +70,12 @@ function resetGame() {
   state.raceStart = null;
   state.lapStart = null;
   state.bestLapTime = null;
-  car.x = canvas.width / 2;
-  car.y = track.startLineY + 60;
+  car.x = (track.startLine.a.x + track.startLine.b.x) / 2;
+  car.y = track.startLine.a.y + 60;
   car.angle = -Math.PI / 2;
   car.speed = 0;
   car.previousY = car.y;
+  car.previousOnLine = false;
   updateHud(0);
 }
 
@@ -83,74 +94,64 @@ function formatTime(ms) {
   return `${minutes}:${seconds}.${centiseconds}`;
 }
 
+function pointToSegmentDistance(px, py, ax, ay, bx, by) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lengthSq = dx * dx + dy * dy;
+  if (lengthSq === 0) return Math.hypot(px - ax, py - ay);
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lengthSq));
+  const projX = ax + t * dx;
+  const projY = ay + t * dy;
+  return Math.hypot(px - projX, py - projY);
+}
+
 function isOnTrack(x, y) {
-  const dxOuter = (x - track.centerX) / track.outerRx;
-  const dyOuter = (y - track.centerY) / track.outerRy;
-  const dxInner = (x - track.centerX) / track.innerRx;
-  const dyInner = (y - track.centerY) / track.innerRy;
-  const outsideOuter = dxOuter * dxOuter + dyOuter * dyOuter > 1;
-  const insideInner = dxInner * dxInner + dyInner * dyInner < 1;
-  return !outsideOuter && insideInner === false;
+  let minDistance = Infinity;
+  for (let i = 0; i < track.points.length; i++) {
+    const start = track.points[i];
+    const end = track.points[(i + 1) % track.points.length];
+    const dist = pointToSegmentDistance(x, y, start.x, start.y, end.x, end.y);
+    if (dist < minDistance) minDistance = dist;
+  }
+  return minDistance <= track.width / 2 + 4;
+}
+
+function drawRoad() {
+  const horizon = track.horizon;
+
+  ctx.fillStyle = '#3a3a3a';
+  ctx.beginPath();
+  ctx.moveTo(250, canvas.height);
+  ctx.lineTo(650, canvas.height);
+  ctx.lineTo(500, horizon);
+  ctx.lineTo(400, horizon);
+  ctx.closePath();
+  ctx.fill();
 }
 
 function drawTrack() {
   ctx.save();
-  ctx.fillStyle = '#1b2a4a';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-  ctx.fillStyle = '#2d2d2d';
-  ctx.beginPath();
-  ctx.ellipse(track.centerX, track.centerY, track.outerRx, track.outerRy, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.fillStyle = '#0b1220';
-  ctx.beginPath();
-  ctx.ellipse(track.centerX, track.centerY, track.innerRx, track.innerRy, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.strokeStyle = '#ffffffcc';
-  ctx.lineWidth = 4;
-  ctx.setLineDash([12, 10]);
-  ctx.beginPath();
-  ctx.ellipse(track.centerX, track.centerY, track.innerRx + 16, track.innerRy + 16, 0, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  ctx.strokeStyle = '#f2f5ff';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(track.centerX - track.startLineWidth / 2, track.startLineY);
-  ctx.lineTo(track.centerX + track.startLineWidth / 2, track.startLineY);
-  ctx.stroke();
-
+  drawRoad();
   ctx.restore();
-}
-
-function drawGrass() {
-  const gradient = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
-  gradient.addColorStop(0, '#0b1220');
-  gradient.addColorStop(1, '#15223c');
-  ctx.fillStyle = gradient;
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
 }
 
 function drawCar() {
   ctx.save();
   ctx.translate(car.x, car.y);
-  ctx.rotate(car.angle);
+  ctx.rotate(car.angle + Math.PI / 2);
 
+  // rodas
+  ctx.fillStyle = '#111';
+  ctx.fillRect(-40, 10, 15, 20);
+  ctx.fillRect(25, 10, 15, 20);
+
+  // corpo
   ctx.fillStyle = '#ff2e3d';
-  
-  ctx.beginPath();
-  ctx.moveTo(0, -car.height / 2);
-  ctx.lineTo(car.width / 2, car.height / 3);
-  ctx.lineTo(0, car.height / 4);
-  ctx.lineTo(-car.width / 2, car.height / 3);
-  ctx.closePath();
-  ctx.fill();
+  ctx.fillRect(-30, 0, 60, 30);
 
-  ctx.fillStyle = '#111827';
-  ctx.fillRect(-car.width / 2 + 4, car.height / 4, car.width - 8, 6);
+  // cockpit
+  ctx.fillStyle = '#87ceeb';
+  ctx.fillRect(-15, -10, 30, 15);
 
   ctx.restore();
 }
@@ -175,8 +176,12 @@ function update(dt) {
 
   car.speed = Math.max(Math.min(car.speed, car.maxSpeed), -2);
 
-  if (steerLeft) car.angle -= car.turnRate * (car.speed / car.maxSpeed + 0.3);
-  if (steerRight) car.angle += car.turnRate * (car.speed / car.maxSpeed + 0.3);
+  if (steerLeft) {
+    car.angle -= car.turnRate * (car.speed / car.maxSpeed + 0.3);
+  }
+  if (steerRight) {
+    car.angle += car.turnRate * (car.speed / car.maxSpeed + 0.3);
+  }
 
   car.x += Math.cos(car.angle) * car.speed;
   car.y += Math.sin(car.angle) * car.speed;
@@ -193,11 +198,18 @@ function update(dt) {
     car.speed *= 0.92;
   }
 
-  const withinLine = car.y < track.startLineY + 12 && car.y > track.startLineY - 12;
-  const withinX = Math.abs(car.x - track.centerX) < track.startLineWidth / 2;
-  const passedLine = car.previousY < track.startLineY && car.y >= track.startLineY;
+  const onStartLine = pointToSegmentDistance(
+    car.x,
+    car.y,
+    track.startLine.a.x,
+    track.startLine.a.y,
+    track.startLine.b.x,
+    track.startLine.b.y
+  ) < 10;
+  const passedLine = !car.previousOnLine && onStartLine;
+  car.previousOnLine = onStartLine;
 
-  if (withinX && passedLine && state.laps < state.maxLaps) {
+  if (passedLine && state.laps < state.maxLaps) {
     state.laps += 1;
     const lapTime = currentTime - state.lapStart;
     state.lapStart = currentTime;
@@ -211,15 +223,14 @@ function update(dt) {
 }
 
 function draw() {
-  drawGrass();
   drawTrack();
   drawCar();
 
   if (state.finished) {
-    ctx.fillStyle = 'rgba(8, 12, 24, 0.82)';
+    ctx.fillStyle = 'rgba(8, 12, 24, 0.84)';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = '#f8fafc';
-    ctx.font = 'bold 42px Inter, sans-serif';
+    ctx.font = 'bold 40px Inter, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText('Corrida finalizada!', canvas.width / 2, canvas.height / 2 - 18);
     ctx.font = '20px Inter, sans-serif';
@@ -227,9 +238,8 @@ function draw() {
   }
 }
 
-function loop(timestamp) {
-  const dt = 16.67;
-  update(dt);
+function loop() {
+  update(16.67);
   draw();
   requestAnimationFrame(loop);
 }
@@ -239,6 +249,13 @@ window.addEventListener('keydown', (event) => {
     resetGame();
     return;
   }
+
+  if (event.key === 'm' || event.key === 'M') {
+    audioEnabled = !audioEnabled;
+    soundButton.textContent = audioEnabled ? 'Som Ligado (M)' : 'Som Desligado (M)';
+    return;
+  }
+
   if (keys.hasOwnProperty(event.key)) {
     keys[event.key] = true;
   }
@@ -249,6 +266,13 @@ window.addEventListener('keyup', (event) => {
     keys[event.key] = false;
   }
 });
+
+if (soundButton) {
+  soundButton.addEventListener('click', () => {
+    audioEnabled = !audioEnabled;
+    soundButton.textContent = audioEnabled ? 'Som Ligado (M)' : 'Som Desligado (M)';
+  });
+}
 
 resetGame();
 requestAnimationFrame(loop);
