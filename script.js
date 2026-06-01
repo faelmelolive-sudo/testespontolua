@@ -7,7 +7,9 @@ const state = {
   bestLapTime: null,
   raceStart: null,
   lapStart: null,
+  overtakes: 0,
   finished: false,
+  collided: false,
 };
 
 const display = {
@@ -29,40 +31,40 @@ const keys = {
 };
 
 const track = {
-  centerX: canvas.width / 2,
-  centerY: canvas.height / 2,
-  width: 68,
   horizon: 120,
-  points: [
-    { x: 250, y: canvas.height },
-    { x: 650, y: canvas.height },
-    { x: 500, y: 120 },
-    { x: 400, y: 120 },
-  ],
-  startLine: {
-    a: { x: 340, y: 80 },
-    b: { x: 460, y: 80 },
-  },
+  bottomLeft: 250,
+  bottomRight: 650,
+  topLeft: 400,
+  topRight: 500,
+  width: 68,
+  laneWidth: 80,
+  length: 3000,
 };
 
 const car = {
-  x: (track.startLine.a.x + track.startLine.b.x) / 2,
-  y: track.startLine.a.y + 60,
-  angle: -Math.PI / 2,
+  x: canvas.width / 2,
+  y: canvas.height - 150,
+  laneOffset: 0,
   speed: 0,
   width: 26,
   height: 46,
-  maxSpeed: 10,
-  acceleration: 0.2,
-  brakePower: 0.28,
+  maxSpeed: 14,
+  acceleration: 0.25,
+  brakePower: 0.4,
   friction: 0.95,
-  turnRate: 0.04,
-  previousY: null,
-  previousOnLine: false,
+  turnRate: 4,
 };
+
+const enemyLanes = [-160, -80, 0, 80, 160];
+const enemyColors = ['#f59e0b', '#14b8a6', '#2563eb', '#e11d48', '#a855f7'];
+const enemies = [];
+let lastSpawnTime = 0;
+const spawnInterval = 20000;
 
 const soundButton = document.getElementById('soundToggle');
 let audioEnabled = true;
+
+let roadPosition = 0;
 
 function resetGame() {
   state.laps = 0;
@@ -70,12 +72,13 @@ function resetGame() {
   state.raceStart = null;
   state.lapStart = null;
   state.bestLapTime = null;
-  car.x = (track.startLine.a.x + track.startLine.b.x) / 2;
-  car.y = track.startLine.a.y + 60;
-  car.angle = -Math.PI / 2;
+  state.overtakes = 0;
+  state.collided = false;
+  car.laneOffset = 0;
   car.speed = 0;
-  car.previousY = car.y;
-  car.previousOnLine = false;
+  roadPosition = 0;
+  enemies.length = 0;
+  lastSpawnTime = performance.now();
   updateHud(0);
 }
 
@@ -84,6 +87,8 @@ function updateHud(elapsed) {
   display.lap.textContent = `${state.laps} / ${state.maxLaps}`;
   display.timer.textContent = formatTime(elapsed);
   display.bestLap.textContent = state.bestLapTime ? formatTime(state.bestLapTime) : '--:--.--';
+  const overtakeElement = document.getElementById('overtakes');
+  if (overtakeElement) overtakeElement.textContent = state.overtakes;
 }
 
 function formatTime(ms) {
@@ -94,97 +99,152 @@ function formatTime(ms) {
   return `${minutes}:${seconds}.${centiseconds}`;
 }
 
-function pointToSegmentDistance(px, py, ax, ay, bx, by) {
-  const dx = bx - ax;
-  const dy = by - ay;
-  const lengthSq = dx * dx + dy * dy;
-  if (lengthSq === 0) return Math.hypot(px - ax, py - ay);
-  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lengthSq));
-  const projX = ax + t * dx;
-  const projY = ay + t * dy;
-  return Math.hypot(px - projX, py - projY);
-}
-
-function isOnTrack(x, y) {
-  let minDistance = Infinity;
-  for (let i = 0; i < track.points.length; i++) {
-    const start = track.points[i];
-    const end = track.points[(i + 1) % track.points.length];
-    const dist = pointToSegmentDistance(x, y, start.x, start.y, end.x, end.y);
-    if (dist < minDistance) minDistance = dist;
-  }
-  return minDistance <= track.width / 2 + 4;
-}
 
 function drawRoad() {
   const horizon = track.horizon;
+  const roadShift = car.laneOffset * 0.2;
 
   ctx.fillStyle = '#3a3a3a';
   ctx.beginPath();
-  ctx.moveTo(250, canvas.height);
-  ctx.lineTo(650, canvas.height);
-  ctx.lineTo(500, horizon);
-  ctx.lineTo(400, horizon);
+  ctx.moveTo(track.bottomLeft + roadShift, canvas.height);
+  ctx.lineTo(track.bottomRight + roadShift, canvas.height);
+  ctx.lineTo(track.topRight + roadShift, horizon);
+  ctx.lineTo(track.topLeft + roadShift, horizon);
   ctx.closePath();
   ctx.fill();
+
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 4;
+  ctx.setLineDash([18, 12]);
+  ctx.lineDashOffset = roadPosition * 0.8;
+  ctx.beginPath();
+  ctx.moveTo((track.bottomLeft + track.bottomRight) / 2 + roadShift, canvas.height);
+  ctx.lineTo((track.topLeft + track.topRight) / 2 + roadShift, horizon);
+  ctx.stroke();
+  ctx.setLineDash([]);
+}
+
+function spawnEnemies() {
+  const usedLanes = new Set();
+  for (let i = 0; i < 3; i += 1) {
+    let lane = enemyLanes[Math.floor(Math.random() * enemyLanes.length)];
+    while (usedLanes.has(lane)) {
+      lane = enemyLanes[Math.floor(Math.random() * enemyLanes.length)];
+    }
+    usedLanes.add(lane);
+
+    enemies.push({
+      laneOffset: lane,
+      y: -120 - i * 80,
+      speed: 1.2 + Math.random() * 1.2,
+      width: 26,
+      height: 46,
+      color: enemyColors[Math.floor(Math.random() * enemyColors.length)],
+      counted: false,
+      collided: false,
+    });
+  }
+}
+
+function drawEnemy(enemy) {
+  const x = car.x + enemy.laneOffset;
+  const y = enemy.y;
+
+  ctx.fillStyle = enemy.color;
+  ctx.fillRect(x - 30, y, 60, 30);
+  ctx.fillStyle = '#111';
+  ctx.fillRect(x - 32, y + 8, 12, 16);
+  ctx.fillRect(x + 20, y + 8, 12, 16);
+}
+
+function updateEnemies() {
+  for (const enemy of enemies) {
+    enemy.y += enemy.speed + car.speed * 0.6;
+
+    const x = car.x + enemy.laneOffset;
+    const playerX = car.x + car.laneOffset;
+    const overlapX = Math.abs(x - playerX) < (enemy.width + car.width) / 2;
+    const overlapY = enemy.y + enemy.height > car.y && enemy.y < car.y + car.height;
+
+    if (overlapX && overlapY && !state.collided) {
+      state.collided = true;
+      car.speed = 0;
+      break;
+    }
+
+    if (!enemy.counted && enemy.y > car.y + car.height * 0.5 && Math.abs(enemy.laneOffset - car.laneOffset) < 80) {
+      enemy.counted = true;
+      state.overtakes += 1;
+      if (state.overtakes >= 30) {
+        state.finished = true;
+        car.speed = 0;
+      }
+    }
+  }
+
+  for (let i = enemies.length - 1; i >= 0; i -= 1) {
+    if (enemies[i].y > canvas.height + 60) {
+      enemies.splice(i, 1);
+    }
+  }
 }
 
 function drawTrack() {
   ctx.save();
   drawRoad();
+  for (const enemy of enemies) {
+    drawEnemy(enemy);
+  }
   ctx.restore();
 }
 
 function drawCar() {
-  ctx.save();
-  ctx.translate(car.x, car.y);
-  ctx.rotate(car.angle + Math.PI / 2);
+  const x = car.x + car.laneOffset;
+  const y = car.y;
 
   // rodas
   ctx.fillStyle = '#111';
-  ctx.fillRect(-40, 10, 15, 20);
-  ctx.fillRect(25, 10, 15, 20);
+  ctx.fillRect(x - 40, y + 10, 15, 20);
+  ctx.fillRect(x + 25, y + 10, 15, 20);
 
   // corpo
   ctx.fillStyle = '#ff2e3d';
-  ctx.fillRect(-30, 0, 60, 30);
+  ctx.fillRect(x - 30, y, 60, 30);
 
   // cockpit
   ctx.fillStyle = '#87ceeb';
-  ctx.fillRect(-15, -10, 30, 15);
-
-  ctx.restore();
+  ctx.fillRect(x - 15, y - 10, 30, 15);
 }
 
 function update(dt) {
-  if (state.finished) return;
-
-  car.previousY = car.y;
-
   const accelerate = keys.ArrowUp || keys.w;
   const brake = keys.ArrowDown || keys.s;
   const steerLeft = keys.ArrowLeft || keys.a;
   const steerRight = keys.ArrowRight || keys.d;
 
-  if (accelerate) {
-    car.speed += car.acceleration;
-  } else if (brake) {
-    car.speed -= car.brakePower;
+  if (!state.collided && !state.finished) {
+    if (accelerate) {
+      car.speed += car.acceleration;
+    } else if (brake) {
+      car.speed -= car.brakePower;
+    } else {
+      car.speed *= car.friction;
+    }
+
+    if (steerLeft) {
+      car.laneOffset -= car.turnRate;
+    }
+    if (steerRight) {
+      car.laneOffset += car.turnRate;
+    }
   } else {
     car.speed *= car.friction;
   }
 
-  car.speed = Math.max(Math.min(car.speed, car.maxSpeed), -2);
+  car.speed = Math.max(0, Math.min(car.speed, car.maxSpeed));
+  car.laneOffset = Math.max(-160, Math.min(160, car.laneOffset));
 
-  if (steerLeft) {
-    car.angle -= car.turnRate * (car.speed / car.maxSpeed + 0.3);
-  }
-  if (steerRight) {
-    car.angle += car.turnRate * (car.speed / car.maxSpeed + 0.3);
-  }
-
-  car.x += Math.cos(car.angle) * car.speed;
-  car.y += Math.sin(car.angle) * car.speed;
+  roadPosition += car.speed;
 
   if (!state.raceStart) {
     state.raceStart = performance.now();
@@ -194,30 +254,21 @@ function update(dt) {
   const currentTime = performance.now();
   updateHud(currentTime - state.raceStart);
 
-  if (!isOnTrack(car.x, car.y)) {
-    car.speed *= 0.92;
+  if (!state.finished) {
+    if (currentTime - lastSpawnTime >= spawnInterval) {
+      spawnEnemies();
+      lastSpawnTime = currentTime;
+    }
+    updateEnemies();
   }
 
-  const onStartLine = pointToSegmentDistance(
-    car.x,
-    car.y,
-    track.startLine.a.x,
-    track.startLine.a.y,
-    track.startLine.b.x,
-    track.startLine.b.y
-  ) < 10;
-  const passedLine = !car.previousOnLine && onStartLine;
-  car.previousOnLine = onStartLine;
-
-  if (passedLine && state.laps < state.maxLaps) {
-    state.laps += 1;
+  const completedLap = Math.min(state.maxLaps, Math.floor(roadPosition / 1000));
+  if (completedLap > state.laps) {
+    state.laps = completedLap;
     const lapTime = currentTime - state.lapStart;
     state.lapStart = currentTime;
     if (!state.bestLapTime || lapTime < state.bestLapTime) {
       state.bestLapTime = lapTime;
-    }
-    if (state.laps >= state.maxLaps) {
-      state.finished = true;
     }
   }
 }
@@ -226,13 +277,17 @@ function draw() {
   drawTrack();
   drawCar();
 
-  if (state.finished) {
+  if (state.finished || state.collided) {
     ctx.fillStyle = 'rgba(8, 12, 24, 0.84)';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = '#f8fafc';
     ctx.font = 'bold 40px Inter, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('Corrida finalizada!', canvas.width / 2, canvas.height / 2 - 18);
+    if (state.finished) {
+      ctx.fillText('30 ultrapassagens alcançadas!', canvas.width / 2, canvas.height / 2 - 18);
+    } else {
+      ctx.fillText('Colisão! Seu carro parou.', canvas.width / 2, canvas.height / 2 - 18);
+    }
     ctx.font = '20px Inter, sans-serif';
     ctx.fillText('Pressione R para reiniciar', canvas.width / 2, canvas.height / 2 + 24);
   }
